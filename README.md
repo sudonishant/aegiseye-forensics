@@ -95,7 +95,10 @@ To configure and run AegisEye as an MCP server with an agentic client:
   "mcpServers": {
     "aegiseye-forensics": {
       "command": "python3",
-      "args": ["/absolute/path/to/aegiseye-forensics/aegiseye_mcp.py"]
+      "args": ["/absolute/path/to/aegiseye-forensics/aegiseye_mcp.py"],
+      "env": {
+        "AEGISEYE_OUTPUT_DIR": "/absolute/path/to/aegiseye_reports"
+      }
     }
   }
 }

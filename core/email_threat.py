@@ -26,7 +26,28 @@ class EmailThreatAnalyzer:
 
     MAX_BYTES = 10 * 1024 * 1024
     URL_RE = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"']+")
-    IPV4_RE = re.compile(r"(?<![\w:])(?:\d{1,3}\.){3}\d{1,3}(?![\w:])")
+    IPV4_RE = re.compile(r"(?<![\w:.])(?:\d{1,3}\.){3}\d{1,3}(?![\w:.])")
+    RECEIVED_SPF_RE = re.compile(r"^\s*(pass|fail|softfail|neutral|none|temperror|permerror)\b", re.IGNORECASE)
+    MULTI_PART_PUBLIC_SUFFIXES = {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "net.uk", "me.uk",
+        "com.au", "net.au", "org.au", "edu.au", "gov.au",
+        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+        "co.in", "org.in", "net.in", "gov.in", "ac.in",
+        "com.br", "org.br", "net.br", "gov.br",
+        "co.nz", "org.nz", "co.za", "org.za",
+        "com.sg", "com.hk", "com.cn", "com.mx", "com.tr",
+    }
+    NON_PUBLIC_V4_NETWORKS = (
+        ipaddress.ip_network("0.0.0.0/8"),
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("100.64.0.0/10"),
+        ipaddress.ip_network("127.0.0.0/8"),
+        ipaddress.ip_network("169.254.0.0/16"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("224.0.0.0/4"),
+        ipaddress.ip_network("240.0.0.0/4"),
+    )
     AUTH_RE = {
         name: re.compile(rf"\b{name}\s*=\s*([a-z]+)\b", re.IGNORECASE)
         for name in ("spf", "dkim", "dmarc")
@@ -82,10 +103,18 @@ class EmailThreatAnalyzer:
             return ""
         return address.rsplit("@", 1)[1].lower().strip().rstrip(">").strip()
 
-    @staticmethod
-    def _root_domain(domain: str) -> str:
-        parts = [part for part in domain.lower().split(".") if part]
+    @classmethod
+    def _root_domain(cls, domain: str) -> str:
+        parts = [part for part in domain.lower().rstrip(".").split(".") if part]
+        if len(parts) >= 3 and ".".join(parts[-2:]) in cls.MULTI_PART_PUBLIC_SUFFIXES:
+            return ".".join(parts[-3:])
         return ".".join(parts[-2:]) if len(parts) >= 2 else domain.lower()
+
+    @classmethod
+    def _is_routable_relay_ip(cls, ip: ipaddress._BaseAddress) -> bool:
+        if ip.version == 4:
+            return not any(ip in net for net in cls.NON_PUBLIC_V4_NETWORKS)
+        return ip.is_global
 
     @staticmethod
     def _severity_for_score(score: int) -> str:
@@ -168,14 +197,25 @@ class EmailThreatAnalyzer:
         return urls
 
     def _authentication(self) -> Dict[str, str]:
-        auth_texts: List[str] = []
-        for header_name in ("Authentication-Results", "Received-SPF", "ARC-Authentication-Results"):
-            auth_texts.extend(str(value) for value in self.message.get_all(header_name, []))
-        auth_text = "\n".join(auth_texts)
-        statuses: Dict[str, str] = {}
-        for name, pattern in self.AUTH_RE.items():
-            match = pattern.search(auth_text)
-            statuses[name] = match.group(1).lower() if match else "not_found"
+        statuses: Dict[str, str] = {name: "not_found" for name in self.AUTH_RE}
+        # Prioritize topmost (edge MTA) Authentication-Results, then ARC-Authentication-Results
+        for header_name in ("Authentication-Results", "ARC-Authentication-Results"):
+            for value in self.message.get_all(header_name, []):
+                text = str(value)
+                for name, pattern in self.AUTH_RE.items():
+                    if statuses[name] == "not_found":
+                        match = pattern.search(text)
+                        if match:
+                            statuses[name] = match.group(1).lower()
+
+        if statuses["spf"] == "not_found":
+            for value in self.message.get_all("Received-SPF", []):
+                text = str(value)
+                match = self.RECEIVED_SPF_RE.search(text) or self.AUTH_RE["spf"].search(text)
+                if match:
+                    statuses["spf"] = match.group(1).lower()
+                    break
+
         statuses["dkim_signature_present"] = "true" if self.message.get("DKIM-Signature") else "false"
         return statuses
 
@@ -187,6 +227,8 @@ class EmailThreatAnalyzer:
                 try:
                     ip = ipaddress.ip_address(raw_ip)
                 except ValueError:
+                    continue
+                if not self._is_routable_relay_ip(ip):
                     continue
                 if str(ip) not in ips:
                     ips.append(str(ip))
