@@ -1,4 +1,5 @@
 import html
+import math
 import os
 from datetime import datetime
 
@@ -53,8 +54,22 @@ class ForensicReporter:
         # GPS coordinates mapping card
         gps_html = ""
         if gps_data:
-            map_link = str(gps_data.get("map_link", ""))
-            safe_map_link = html.escape(map_link) if map_link.startswith(("https://", "http://")) else "#"
+            try:
+                lat = float(gps_data["latitude"])
+                lon = float(gps_data["longitude"])
+                valid_coords = (
+                    math.isfinite(lat)
+                    and math.isfinite(lon)
+                    and -90.0 <= lat <= 90.0
+                    and -180.0 <= lon <= 180.0
+                )
+            except (KeyError, TypeError, ValueError):
+                valid_coords = False
+            safe_map_link = (
+                html.escape(f"https://www.google.com/maps/search/?api=1&query={lat},{lon}", quote=True)
+                if valid_coords
+                else "#"
+            )
             gps_html += f"""
             <div class="gps-card">
                 <h4>📍 GPS Location Found</h4>
