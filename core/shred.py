@@ -7,9 +7,12 @@ class FileShredder:
         self.file_path = file_path
 
     def shred(self, passes=3):
-        """Securely overwrite and delete the file to prevent forensic recovery."""
+        """Best-effort overwrite the file, then rename and delete it."""
         if not os.path.exists(self.file_path):
             return {"success": False, "error": "File does not exist."}
+
+        if not isinstance(passes, int) or isinstance(passes, bool) or passes < 1:
+            return {"success": False, "error": "Passes must be a positive integer."}
 
         if not os.path.isfile(self.file_path):
             return {"success": False, "error": "Path is not a regular file."}
