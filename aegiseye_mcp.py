@@ -2,8 +2,10 @@
 import sys
 import json
 import os
+import tempfile
 import traceback
 import hashlib
+from pathlib import Path
 
 # Add current directory to path so core modules can be imported
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -18,6 +20,31 @@ from core.crypto import CryptoToolbox
 from core.reporter import ForensicReporter
 from core.email_threat import EmailThreatAnalyzer
 from core.email_reporter import EmailThreatReporter
+
+SENSITIVE_ARG_KEYS = {"password", "raw_email"}
+
+def _redact_arguments(arguments):
+    if not isinstance(arguments, dict):
+        return arguments
+    return {
+        k: ("[REDACTED]" if k in SENSITIVE_ARG_KEYS else v)
+        for k, v in arguments.items()
+    }
+
+def _get_output_root():
+    base = os.environ.get("AEGISEYE_OUTPUT_DIR")
+    root = Path(base) if base else (Path(tempfile.gettempdir()) / "aegiseye_reports")
+    root.mkdir(parents=True, exist_ok=True)
+    return root.resolve()
+
+def _resolve_confined_path(requested_path):
+    root = _get_output_root()
+    candidate = Path(requested_path)
+    resolved = (root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(f"Output path must stay within {root}")
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    return str(resolved)
 
 def log(msg):
     sys.stderr.write(f"[AegisEye-MCP] {msg}\n")
@@ -36,12 +63,15 @@ def tool_analyze_image(arguments):
         # Calculate hashes
         hashes = {}
         md5 = hashlib.md5()
+        sha1 = hashlib.sha1()
         sha256 = hashlib.sha256()
         with open(image_path, "rb") as f:
             while chunk := f.read(8192):
                 md5.update(chunk)
+                sha1.update(chunk)
                 sha256.update(chunk)
         hashes["md5"] = md5.hexdigest()
+        hashes["sha1"] = sha1.hexdigest()
         hashes["sha256"] = sha256.hexdigest()
         results["hashes"] = hashes
 
@@ -50,13 +80,16 @@ def tool_analyze_image(arguments):
             "size": f"{round(os.path.getsize(image_path) / 1024, 2)} KB"
         }
 
+        stem = os.path.splitext(os.path.basename(image_path))[0]
+        output_dir = tempfile.mkdtemp(prefix=f"{stem}_", dir=str(_get_output_root()))
+
         # Metadata
         meta_scanner = MetadataScanner(image_path)
         results["exif"] = meta_scanner.scan()
 
         # ELA
         ela_scanner = ELAScanner(image_path)
-        ela_output = os.path.splitext(image_path)[0] + "_ela_heatmap.png"
+        ela_output = os.path.join(output_dir, f"{stem}_ela_heatmap.png")
         results["ela"] = ela_scanner.analyze(output_path=ela_output)
         results["ela_heatmap_path"] = os.path.abspath(ela_output)
 
@@ -64,14 +97,14 @@ def tool_analyze_image(arguments):
         stego_scanner = StegoScanner(image_path)
         results["stego"] = stego_scanner.scan()
 
-        # Channels & pHash
+        # Channels & aHash
         channel_scanner = ChannelScanner(image_path)
-        results["channels"] = channel_scanner.split_channels()
-        results["phash"] = channel_scanner.calculate_ahash()
+        results["channels"] = channel_scanner.split_channels(output_dir=output_dir)
+        results["ahash"] = channel_scanner.calculate_ahash()
 
         # Report compilation
         reporter = ForensicReporter(image_path)
-        report_out = os.path.splitext(image_path)[0] + "_report.html"
+        report_out = os.path.join(output_dir, f"{stem}_report.html")
         report_path = reporter.generate(results, output_path=report_out)
         results["report_path"] = os.path.abspath(report_path)
 
@@ -100,7 +133,8 @@ def tool_analyze_email_threat(arguments):
             analyzer = EmailThreatAnalyzer(raw_email, source_name=source_name)
         results = analyzer.analyze()
         if report_path:
-            results["report_path"] = EmailThreatReporter(source_name).generate(results, output_path=report_path)
+            safe_report_path = _resolve_confined_path(report_path)
+            results["report_path"] = EmailThreatReporter(source_name).generate(results, output_path=safe_report_path)
         return results
     except Exception as e:
         log(f"Error in analyze_email_threat: {traceback.format_exc()}")
@@ -296,7 +330,7 @@ def main():
                 tool_name = params.get("name")
                 arguments = params.get("arguments", {})
                 
-                log(f"Calling tool: {tool_name} with args {arguments}")
+                log(f"Calling tool: {tool_name} with args {_redact_arguments(arguments)}")
                 if tool_name in TOOLS:
                     try:
                         result = TOOLS[tool_name]["handler"](arguments)

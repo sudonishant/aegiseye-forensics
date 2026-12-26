@@ -1,3 +1,4 @@
+import html
 import os
 from datetime import datetime
 
@@ -9,25 +10,23 @@ class ForensicReporter:
     def generate(self, data, output_path="aegiseye_report.html"):
         """Generate a premium, responsive HTML report showcasing the forensic results."""
         
-        # Count warnings and critical alerts
-        warning_count = 0
-        critical_count = 0
-        
         # Parse stego alerts
         stego_findings_html = ""
         stego_data = data.get("stego", {})
-        if stego_data and "findings" in stego_data:
+        allowed_severities = {"critical", "high", "medium", "low"}
+        if stego_data and stego_data.get("findings"):
             for f in stego_data["findings"]:
-                sev = f["severity"].lower()
-                if sev == "critical":
-                    critical_count += 1
-                else:
-                    warning_count += 1
+                raw_sev = str(f.get("severity", "low")).lower()
+                sev = raw_sev if raw_sev in allowed_severities else "low"
+                sev_label = html.escape(str(f.get("severity", "LOW")).upper())
+                f_type = html.escape(str(f.get("type", "")))
+                f_desc = html.escape(str(f.get("description", "")))
+                f_rem = html.escape(str(f.get("remediation", "")))
                     
                 stego_findings_html += f"""
                 <div class="alert-item alert-{sev}">
-                    <strong>[{f['severity'].upper()}] {f['type']}:</strong> {f['description']}
-                    <p class="remediation-text">💡 {f['remediation']}</p>
+                    <strong>[{sev_label}] {f_type}:</strong> {f_desc}
+                    <p class="remediation-text">💡 {f_rem}</p>
                 </div>
                 """
         else:
@@ -46,7 +45,7 @@ class ForensicReporter:
             gps_data = exif_data.get("gps")
             exif_html += '<table class="data-table"><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody>'
             for key, val in exif_data["exif"].items():
-                exif_html += f"<tr><td><strong>{key}</strong></td><td><code>{val}</code></td></tr>"
+                exif_html += f"<tr><td><strong>{html.escape(str(key))}</strong></td><td><code>{html.escape(str(val))}</code></td></tr>"
             exif_html += '</tbody></table>'
         else:
             exif_html = "<p class='no-data'>No EXIF metadata found in the image file.</p>"
@@ -54,32 +53,48 @@ class ForensicReporter:
         # GPS coordinates mapping card
         gps_html = ""
         if gps_data:
+            map_link = str(gps_data.get("map_link", ""))
+            safe_map_link = html.escape(map_link) if map_link.startswith(("https://", "http://")) else "#"
             gps_html += f"""
             <div class="gps-card">
                 <h4>📍 GPS Location Found</h4>
-                <p><strong>Latitude:</strong> {gps_data['latitude']}</p>
-                <p><strong>Longitude:</strong> {gps_data['longitude']}</p>
-                <a href="{gps_data['map_link']}" target="_blank" class="btn">View on Google Maps</a>
+                <p><strong>Latitude:</strong> {html.escape(str(gps_data.get('latitude', '')))}</p>
+                <p><strong>Longitude:</strong> {html.escape(str(gps_data.get('longitude', '')))}</p>
+                <a href="{safe_map_link}" target="_blank" rel="noopener noreferrer" class="btn">View on Google Maps</a>
             </div>
             """
+
+        report_dir = os.path.dirname(os.path.abspath(output_path))
+
+        def _rel_asset(asset_path):
+            if not asset_path:
+                return ""
+            try:
+                return html.escape(os.path.relpath(os.path.abspath(asset_path), start=report_dir))
+            except ValueError:
+                return html.escape(os.path.basename(asset_path))
 
         # ELA images preview
         ela_data = data.get("ela")
         ela_html = ""
         if ela_data and ela_data.get("success"):
+            orig_src = _rel_asset(self.target_name)
+            heatmap_src = _rel_asset(ela_data.get("heatmap_path", ""))
+            quality_tested = html.escape(str(ela_data.get("quality_tested", "")))
+            scale_applied = html.escape(str(round(ela_data.get("scale_factor_applied", 0), 2)))
             ela_html += f"""
             <div class="ela-grid">
                 <div class="ela-image-box">
                     <h5>Original Image</h5>
-                    <img src="file://{os.path.abspath(self.target_name)}" alt="Original" class="forensic-image" />
+                    <img src="{orig_src}" alt="Original" class="forensic-image" />
                 </div>
                 <div class="ela-image-box">
                     <h5>ELA Heatmap</h5>
-                    <img src="file://{ela_data['heatmap_path']}" alt="ELA Heatmap" class="forensic-image" />
+                    <img src="{heatmap_src}" alt="ELA Heatmap" class="forensic-image" />
                 </div>
             </div>
             <div class="ela-explanation">
-                <p><strong>Quality Tested:</strong> {ela_data['quality_tested']}% | <strong>Scale Factor:</strong> {round(ela_data['scale_factor_applied'], 2)}x</p>
+                <p><strong>Quality Tested:</strong> {quality_tested}% | <strong>Scale Factor:</strong> {scale_applied}x</p>
                 <p class="explanation-text">💡 <strong>How to read ELA:</strong> Brighter pixels represent mismatched compression rates. If a specific section (like a face or text) appears significantly brighter than surrounding areas of similar texture, it indicates potential tampering or splicing.</p>
             </div>
             """
@@ -89,22 +104,32 @@ class ForensicReporter:
         channels_html = ""
         if channels_data and channels_data.get("success"):
             channels = channels_data.get("channels", {})
+            red_src = _rel_asset(channels.get("red", ""))
+            green_src = _rel_asset(channels.get("green", ""))
+            blue_src = _rel_asset(channels.get("blue", ""))
             channels_html += f"""
             <div class="channels-grid">
                 <div class="channel-box">
                     <h5>Red Channel</h5>
-                    <img src="file://{channels['red']}" alt="Red Channel" class="forensic-image" />
+                    <img src="{red_src}" alt="Red Channel" class="forensic-image" />
                 </div>
                 <div class="channel-box">
                     <h5>Green Channel</h5>
-                    <img src="file://{channels['green']}" alt="Green Channel" class="forensic-image" />
+                    <img src="{green_src}" alt="Green Channel" class="forensic-image" />
                 </div>
                 <div class="channel-box">
                     <h5>Blue Channel</h5>
-                    <img src="file://{channels['blue']}" alt="Blue Channel" class="forensic-image" />
+                    <img src="{blue_src}" alt="Blue Channel" class="forensic-image" />
                 </div>
             </div>
             """
+
+        safe_filename = html.escape(os.path.basename(self.target_name))
+        safe_format = html.escape(str(file_meta.get('format', 'Unknown')))
+        safe_size = html.escape(str(file_meta.get('size', 'Unknown')))
+        safe_md5 = html.escape(str(hashes.get('md5', '')))
+        safe_sha1 = html.escape(str(hashes.get('sha1', '')))
+        safe_sha256 = html.escape(str(hashes.get('sha256', '')))
 
         html_template = f"""
 <!DOCTYPE html>
@@ -112,7 +137,7 @@ class ForensicReporter:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AegisEye Forensics Report - {os.path.basename(self.target_name)}</title>
+    <title>AegisEye Forensics Report - {safe_filename}</title>
     <style>
         :root {{
             --bg-color: #080c14;
@@ -365,19 +390,19 @@ class ForensicReporter:
             <div class="scan-meta">
                 <div class="meta-card">
                     <h5>File Analyzed</h5>
-                    <p>{os.path.basename(self.target_name)}</p>
+                    <p>{safe_filename}</p>
                 </div>
                 <div class="meta-card">
                     <h5>Analysis Date</h5>
-                    <p>{self.timestamp}</p>
+                    <p>{html.escape(self.timestamp)}</p>
                 </div>
                 <div class="meta-card">
                     <h5>Format Detect</h5>
-                    <p>{file_meta.get('format', 'Unknown')}</p>
+                    <p>{safe_format}</p>
                 </div>
                 <div class="meta-card">
                     <h5>Image Size</h5>
-                    <p>{file_meta.get('size', 'Unknown')}</p>
+                    <p>{safe_size}</p>
                 </div>
             </div>
         </header>
@@ -390,9 +415,9 @@ class ForensicReporter:
                     <tr><th>Algorithm</th><th>Hash Value</th></tr>
                 </thead>
                 <tbody>
-                    <tr><td><strong>MD5</strong></td><td><code>{hashes.get('md5', '')}</code></td></tr>
-                    <tr><td><strong>SHA-1</strong></td><td><code>{hashes.get('sha1', '')}</code></td></tr>
-                    <tr><td><strong>SHA-256</strong></td><td><code>{hashes.get('sha256', '')}</code></td></tr>
+                    <tr><td><strong>MD5</strong></td><td><code>{safe_md5}</code></td></tr>
+                    <tr><td><strong>SHA-1</strong></td><td><code>{safe_sha1}</code></td></tr>
+                    <tr><td><strong>SHA-256</strong></td><td><code>{safe_sha256}</code></td></tr>
                 </tbody>
             </table>
         </section>

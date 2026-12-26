@@ -1,5 +1,5 @@
 import os
-from PIL import Image
+from PIL import Image, ImageOps
 from PIL.ExifTags import TAGS, GPSTAGS
 
 class MetadataScanner:
@@ -30,8 +30,11 @@ class MetadataScanner:
             return {"error": "Image file not found."}
 
         try:
-            image = Image.open(self.image_path)
-            raw_exif = image._getexif()
+            with Image.open(self.image_path) as image:
+                raw_exif = image._getexif()
+                img_format = image.format
+                img_size = image.size
+                img_mode = image.mode
             
             if not raw_exif:
                 return {"message": "No EXIF metadata found in this image.", "exif": {}, "gps": None}
@@ -73,9 +76,9 @@ class MetadataScanner:
             return {
                 "exif": exif_data,
                 "gps": gps_coords,
-                "format": image.format,
-                "size": image.size,
-                "mode": image.mode
+                "format": img_format,
+                "size": img_size,
+                "mode": img_mode
             }
 
         except Exception as e:
@@ -89,14 +92,30 @@ class MetadataScanner:
             output_path = f"{base}_sanitized{ext}"
 
         try:
-            image = Image.open(self.image_path)
-            
-            # Create a copy of the image without metadata
-            data = list(image.getdata())
-            clean_image = Image.new(image.mode, image.size)
-            clean_image.putdata(data)
-            
-            clean_image.save(output_path, format=image.format)
+            with Image.open(self.image_path) as src_image:
+                img_format = src_image.format
+                image = ImageOps.exif_transpose(src_image)
+
+                # Create a clean copy preserving pixel mode, palette, ICC profile, and transparency
+                if image.mode == "P":
+                    clean_image = Image.new("P", image.size)
+                    clean_image.putdata(list(image.getdata()))
+                    palette = image.getpalette()
+                    if palette:
+                        clean_image.putpalette(palette)
+                else:
+                    clean_image = Image.new(image.mode, image.size)
+                    clean_image.putdata(list(image.getdata()))
+
+                save_kwargs = {}
+                if img_format:
+                    save_kwargs["format"] = img_format
+                if "icc_profile" in image.info:
+                    save_kwargs["icc_profile"] = image.info["icc_profile"]
+                if "transparency" in image.info:
+                    save_kwargs["transparency"] = image.info["transparency"]
+
+                clean_image.save(output_path, **save_kwargs)
             return {"success": True, "output_path": os.path.abspath(output_path)}
         except Exception as e:
             return {"success": False, "error": str(e)}

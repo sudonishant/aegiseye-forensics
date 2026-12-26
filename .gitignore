@@ -10,11 +10,14 @@ env/
 
 # Forensic Output Reports
 *_report.html
+*_aegiseye_email_report.html
 *_ela_heatmap.png
 *_channel_red.png
 *_channel_green.png
 *_channel_blue.png
 *_sanitized.*
+temp_ela.jpg
+aegiseye_output/
 
 # IDE / OS Files
 .vscode/

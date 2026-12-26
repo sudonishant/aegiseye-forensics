@@ -56,10 +56,15 @@ def calculate_file_hashes(file_path):
         console.print(f"[red]Failed to compute file hashes:[/red] {str(e)}")
     return hashes
 
-def run_image_forensics(image_path):
+def run_image_forensics(image_path, output_dir=None):
     if not os.path.exists(image_path):
         console.print(f"[bold red]Error:[/bold red] File '{image_path}' not found.")
         return
+
+    stem = os.path.splitext(os.path.basename(image_path))[0]
+    if not output_dir:
+        output_dir = os.path.join(os.getcwd(), "aegiseye_output", stem)
+    os.makedirs(output_dir, exist_ok=True)
 
     console.print(Panel(f"[bold green]Starting Digital Image Forensics[/bold green]\n[bold]File:[/bold] {image_path}", border_style="purple"))
 
@@ -86,7 +91,7 @@ def run_image_forensics(image_path):
             # Step 2: Error Level Analysis (ELA)
             t2 = progress.add_task(description="Performing ELA (Error Level Analysis) manipulation check...", total=1)
             ela_scanner = ELAScanner(image_path)
-            ela_output = os.path.splitext(image_path)[0] + "_ela_heatmap.png"
+            ela_output = os.path.join(output_dir, f"{stem}_ela_heatmap.png")
             results["ela"] = ela_scanner.analyze(output_path=ela_output)
             progress.advance(t2)
 
@@ -96,17 +101,17 @@ def run_image_forensics(image_path):
             results["stego"] = stego_scanner.scan()
             progress.advance(t3)
 
-            # Step 4: Color Channels Split & pHash
+            # Step 4: Color Channels Split & aHash
             t4 = progress.add_task(description="Splitting RGB channels and computing perceptual hash...", total=1)
             channel_scanner = ChannelScanner(image_path)
-            results["channels"] = channel_scanner.split_channels()
-            results["phash"] = channel_scanner.calculate_ahash()
+            results["channels"] = channel_scanner.split_channels(output_dir=output_dir)
+            results["ahash"] = channel_scanner.calculate_ahash()
             progress.advance(t4)
 
             # Step 5: Report compilation
             t5 = progress.add_task(description="Compiling results and writing HTML audit report...", total=1)
             reporter = ForensicReporter(image_path)
-            report_out = os.path.splitext(image_path)[0] + "_report.html"
+            report_out = os.path.join(output_dir, f"{stem}_report.html")
             report_path = reporter.generate(results, output_path=report_out)
             progress.advance(t5)
 
@@ -246,7 +251,11 @@ def run_file_shred(file_path, passes=3):
         console.print(f"[bold red]Shredding failed:[/bold red] {res['error']}")
 
 def run_domain_recon(domain, check_whois=False):
-    auditor = NetworkAuditor(domain)
+    try:
+        auditor = NetworkAuditor(domain)
+    except ValueError as e:
+        console.print(f"[bold red]Error:[/bold red] {e}")
+        return
     console.print(Panel(f"[bold green]Starting Domain Audit & Recon[/bold green]\n[bold]Domain Target:[/bold] {auditor.domain}", border_style="purple"))
 
     # SSL Audit
@@ -307,7 +316,7 @@ def run_crypto_tools(args_dict):
         res = toolbox.audit_password(p)
         
         console.print(f"[bold]Security Status:[/bold] {res['status']}")
-        console.print(f"[bold]Shannon Entropy:[/bold] {res['entropy']} bits")
+        console.print(f"[bold]Estimated Entropy:[/bold] {res['entropy']} bits")
         if "estimated_cracking_time" in res:
             console.print(f"[bold]Estimated Brute-force time:[/bold] {res['estimated_cracking_time']}")
             
@@ -349,7 +358,7 @@ def launch_interactive_menu():
         menu_table.add_row("2", "📞 Phone OSINT (Carrier, Country, Timezone)")
         menu_table.add_row("3", "✉️ Email OSINT (MX Record DNS Checker)")
         menu_table.add_row("10", "🛡️ Email Threat Triage (Headers, Links, Auth, Relay Path)")
-        menu_table.add_row("4", "🗑️ Forensic File Shredder (DoD 5220.22-M Secure Wipe)")
+        menu_table.add_row("4", "🗑️ File Shredder (Best-Effort Overwrite & Delete)")
         menu_table.add_row("5", "🌐 Domain Audit & SSL certificate Recon")
         menu_table.add_row("6", "🔑 Password Strength & Entropy Auditor")
         menu_table.add_row("7", "🔏 Cryptographic Hash Identifier")
@@ -388,15 +397,18 @@ def launch_interactive_menu():
         elif choice == "8":
             console.print("\n[bold]1.[/bold] Base64 Encode | [bold]2.[/bold] Base64 Decode | [bold]3.[/bold] Hex Encode | [bold]4.[/bold] Hex Decode")
             sub_choice = console.input("[bold yellow]Choose conversion (1-4): [/bold yellow]").strip()
-            txt = console.input("[bold cyan]Enter text to convert: [/bold cyan]").strip()
-            if sub_choice == "1":
-                run_crypto_tools({"b64_encode": txt})
-            elif sub_choice == "2":
-                run_crypto_tools({"b64_decode": txt})
-            elif sub_choice == "3":
-                run_crypto_tools({"hex_encode": txt})
-            elif sub_choice == "4":
-                run_crypto_tools({"hex_decode": txt})
+            if sub_choice not in {"1", "2", "3", "4"}:
+                console.print("[bold red]Invalid conversion choice. Please choose between 1 and 4.[/bold red]")
+            else:
+                txt = console.input("[bold cyan]Enter text to convert: [/bold cyan]").strip()
+                if sub_choice == "1":
+                    run_crypto_tools({"b64_encode": txt})
+                elif sub_choice == "2":
+                    run_crypto_tools({"b64_decode": txt})
+                elif sub_choice == "3":
+                    run_crypto_tools({"hex_encode": txt})
+                elif sub_choice == "4":
+                    run_crypto_tools({"hex_decode": txt})
         elif choice == "9":
             console.print("\n[bold green]Exiting AegisEye Toolkit. Stay Secure![/bold green]")
             sys.exit(0)
@@ -418,6 +430,7 @@ def main():
     # Subcommand 1: Image Forensics
     parser_img = subparsers.add_parser("image", help="Perform Digital Image Forensics (ELA, EXIF, Stego)")
     parser_img.add_argument("path", help="Path to the target image file")
+    parser_img.add_argument("--output-dir", help="Directory for generated ELA, channel, and HTML report artifacts")
     
     # Subcommand 2: OSINT phone/email
     parser_osint = subparsers.add_parser("osint", help="Perform OSINT checks on Phone numbers or Emails")
@@ -454,12 +467,14 @@ def main():
         console.print(BANNER)
     
     if args.command == "image":
-        run_image_forensics(args.path)
+        run_image_forensics(args.path, output_dir=args.output_dir)
     elif args.command == "osint":
         if args.phone:
             run_phone_osint(args.phone)
         elif args.email:
             run_email_osint(args.email)
+        else:
+            parser_osint.print_help()
     elif args.command == "email":
         run_email_threat(args.path, json_output=args.json, report_path=args.report)
     elif args.command == "shred":
