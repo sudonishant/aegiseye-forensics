@@ -5,54 +5,53 @@ import subprocess
 import re
 
 class NetworkAuditor:
+    _HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$")
+
     def __init__(self, domain):
-        # Strip protocols and paths to get clean domain
-        clean_domain = domain.replace("https://", "").replace("http://", "").split("/")[0]
+        if not isinstance(domain, str) or any(ch in domain for ch in ("\r", "\n", "\x00")):
+            raise ValueError("Invalid domain: control characters are not allowed.")
+        clean_domain = domain.strip()
+        clean_domain = re.sub(r"^https?://", "", clean_domain, flags=re.IGNORECASE)
+        clean_domain = clean_domain.split("/")[0].split("?")[0].split("#")[0]
+        clean_domain = clean_domain.split(":")[0].strip().rstrip(".").lower()
+        if not self._validate_hostname(clean_domain):
+            raise ValueError(f"Invalid domain name: {domain!r}")
         self.domain = clean_domain
+
+    @classmethod
+    def _validate_hostname(cls, host):
+        return bool(host and cls._HOSTNAME_RE.match(host))
+
+    @staticmethod
+    def _whois_query(server, query):
+        with socket.create_connection((server, 43), timeout=5) as sock:
+            sock.sendall((query + "\r\n").encode("ascii"))
+            chunks = []
+            while True:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+        return b"".join(chunks).decode("utf-8", errors="ignore")
 
     def get_whois(self):
         """Perform raw WHOIS lookup using direct socket connection on port 43 (no third-party library needed)."""
         try:
             # Query IANA first to find the regional register server
-            iana_server = "whois.iana.org"
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(5)
-            s.connect((iana_server, 43))
-            s.send((self.domain + "\r\n").encode())
-            
-            response = b""
-            while True:
-                data = s.recv(4096)
-                if not data:
-                    break
-                response += data
-            s.close()
-            
-            response_text = response.decode('utf-8', errors='ignore')
+            response_text = self._whois_query("whois.iana.org", self.domain)
             
             # Find the referral server (e.g. "refer: whois.verisign-grs.com")
-            referral = re.search(r"refer:\s+(.+)", response_text)
+            referral = re.search(r"refer:\s+([^\r\n]+)", response_text, re.IGNORECASE)
             if not referral:
-                # If no referral, try default common registrars or return IANA response
+                # If no referral, return IANA response
                 return response_text[:1000]
 
-            referral_server = referral.group(1).strip()
+            referral_server = referral.group(1).strip().lower()
+            if not self._validate_hostname(referral_server):
+                return response_text[:1000]
             
             # Query referral registrar server
-            s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s2.settimeout(5)
-            s2.connect((referral_server, 43))
-            s2.send((self.domain + "\r\n").encode())
-            
-            ref_response = b""
-            while True:
-                data = s2.recv(4096)
-                if not data:
-                    break
-                ref_response += data
-            s2.close()
-            
-            return ref_response.decode('utf-8', errors='ignore')
+            return self._whois_query(referral_server, self.domain)
 
         except Exception as e:
             return f"WHOIS Query Failed: {str(e)}"
@@ -89,9 +88,9 @@ class NetworkAuditor:
                     cert = ssock.getpeercert()
             
             # Parse Dates
-            not_before = datetime.datetime.strptime(cert['notBefore'], '%b %d %H:%M:%S %Y %Z')
-            not_after = datetime.datetime.strptime(cert['notAfter'], '%b %d %H:%M:%S %Y %Z')
-            remaining = not_after - datetime.datetime.utcnow()
+            not_before = datetime.datetime.strptime(cert['notBefore'], '%b %d %H:%M:%S %Y %Z').replace(tzinfo=datetime.timezone.utc)
+            not_after = datetime.datetime.strptime(cert['notAfter'], '%b %d %H:%M:%S %Y %Z').replace(tzinfo=datetime.timezone.utc)
+            remaining = not_after - datetime.datetime.now(datetime.timezone.utc)
 
             # Issuer details
             issuer = ", ".join([item[0][1] for item in cert['issuer']])

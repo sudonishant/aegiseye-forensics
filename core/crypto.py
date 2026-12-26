@@ -65,14 +65,14 @@ class CryptoToolbox:
                 "score": 1,
                 "status": "Extremely Weak (Common Dictionary Password)",
                 "entropy": 0,
-                "remediation": "This password is in the top 100 most common passwords. Change it immediately!"
+                "remediation": "This password is a known common weak password. Change it immediately!"
             }
 
         # 2. Character Pools & Complexity
         has_lower = bool(re.search(r"[a-z]", password))
         has_upper = bool(re.search(r"[A-Z]", password))
         has_digit = bool(re.search(r"\d", password))
-        has_special = bool(re.search(r"[!@#$%^&*(),.?\":{}|<>]", password))
+        has_special = bool(re.search(r"[^a-zA-Z0-9]", password))
 
         pool_size = 0
         if has_lower: pool_size += 26
@@ -80,8 +80,7 @@ class CryptoToolbox:
         if has_digit: pool_size += 10
         if has_special: pool_size += 32
 
-        # 3. Calculate Shannon Entropy (bits)
-        # E = L * log2(R)
+        # 3. Calculate Combinatorial Password Entropy (bits): E = L * log2(R)
         entropy = length * math.log2(pool_size) if pool_size > 0 else 0
         
         # 4. Determine Status & Scoring
@@ -101,34 +100,38 @@ class CryptoToolbox:
             score = 5
             status = "Very Strong (Highly secure)"
 
-        # 5. Estimate Cracking Time (Assuming 10 billion guesses/sec)
-        guesses = 2 ** entropy
-        cracking_time_seconds = guesses / 1e10
-        
-        time_unit = "Seconds"
-        time_val = cracking_time_seconds
-        if time_val > 60:
-            time_val /= 60
-            time_unit = "Minutes"
+        # 5. Estimate Cracking Time (Assuming 10 billion guesses/sec), guarding float overflow
+        if entropy >= 100:
+            estimated_cracking_time = "> 1000 Millennia"
+        else:
+            guesses = 2 ** entropy
+            cracking_time_seconds = guesses / 1e10
+            
+            time_unit = "Seconds"
+            time_val = cracking_time_seconds
             if time_val > 60:
                 time_val /= 60
-                time_unit = "Hours"
-                if time_val > 24:
-                    time_val /= 24
-                    time_unit = "Days"
-                    if time_val > 365:
-                        time_val /= 365
-                        time_unit = "Years"
-                        if time_val > 1000:
-                            time_val /= 1000
-                            time_unit = "Millennia"
+                time_unit = "Minutes"
+                if time_val > 60:
+                    time_val /= 60
+                    time_unit = "Hours"
+                    if time_val > 24:
+                        time_val /= 24
+                        time_unit = "Days"
+                        if time_val > 365:
+                            time_val /= 365
+                            time_unit = "Years"
+                            if time_val > 1000:
+                                time_val /= 1000
+                                time_unit = "Millennia"
+            estimated_cracking_time = f"{round(time_val, 2)} {time_unit}"
 
         return {
             "score": score,
             "status": status,
             "entropy": round(entropy, 2),
             "pool_size": pool_size,
-            "estimated_cracking_time": f"{round(time_val, 2)} {time_unit}",
+            "estimated_cracking_time": estimated_cracking_time,
             "requirements": {
                 "length": length >= 12,
                 "uppercase": has_upper,
