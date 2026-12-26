@@ -1,8 +1,9 @@
-import os
+from pathlib import Path
 from PIL import Image, ImageDraw
 
 def main():
-    os.makedirs("/home/nishant/Desktop/antigravity/iit/aegiseye-forensics/evidence", exist_ok=True)
+    evidence_dir = Path(__file__).resolve().parent
+    evidence_dir.mkdir(parents=True, exist_ok=True)
     
     # 1. Generate clean_evidence.jpg
     img_clean = Image.new('RGB', (400, 200), color=(255, 255, 255))
@@ -14,7 +15,7 @@ def main():
     d.text((20, 100), "DEBUG = False", fill=(0, 0, 0))
     d.text((20, 140), "ALLOWED_HOSTS = ['*']", fill=(0, 0, 0))
     
-    clean_path = "/home/nishant/Desktop/antigravity/iit/aegiseye-forensics/evidence/clean_evidence.jpg"
+    clean_path = evidence_dir / "clean_evidence.jpg"
     # Save as JPEG with high quality
     img_clean.save(clean_path, 'JPEG', quality=95)
     print(f"Generated clean evidence: {clean_path}")
@@ -30,7 +31,7 @@ def main():
     # Write 'True'
     dt.text((90, 100), "True", fill=(200, 0, 0))
     
-    tampered_path = "/home/nishant/Desktop/antigravity/iit/aegiseye-forensics/evidence/tampered_evidence.jpg"
+    tampered_path = evidence_dir / "tampered_evidence.jpg"
     # Save with different quality to trigger ELA compression differences
     img_tampered.save(tampered_path, 'JPEG', quality=85)
     print(f"Generated tampered evidence: {tampered_path}")

@@ -1,4 +1,5 @@
 import os
+import tempfile
 from PIL import Image, ImageChops
 
 class ELAScanner:
@@ -14,20 +15,22 @@ class ELAScanner:
             base, ext = os.path.splitext(self.image_path)
             output_path = f"{base}_ela_heatmap.png"
 
-        temp_file = "temp_ela.jpg"
+        temp_file = None
 
         try:
+            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+                temp_file = tf.name
+
             # 1. Open original image
-            original = Image.open(self.image_path).convert('RGB')
+            with Image.open(self.image_path) as src_img:
+                original = src_img.convert('RGB')
 
             # 2. Resave image at defined JPEG quality
             original.save(temp_file, 'JPEG', quality=quality)
 
-            # 3. Open temporary compressed image
-            compressed = Image.open(temp_file)
-
-            # 4. Calculate absolute difference
-            diff = ImageChops.difference(original, compressed)
+            # 3. Open temporary compressed image and calculate absolute difference
+            with Image.open(temp_file) as compressed:
+                diff = ImageChops.difference(original, compressed)
 
             # 5. Calculate extreme values and scale the differences to make them visible
             extrema = diff.getextrema()
@@ -57,5 +60,5 @@ class ELAScanner:
             return {"success": False, "error": str(e)}
         finally:
             # Clean up temp file
-            if os.path.exists(temp_file):
+            if temp_file and os.path.exists(temp_file):
                 os.remove(temp_file)

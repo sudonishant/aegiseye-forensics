@@ -7,7 +7,7 @@ from core.reporter import ForensicReporter
 
 
 class ForensicReporterTests(unittest.TestCase):
-    def test_untrusted_report_values_are_escaped_or_constrained(self):
+    def test_untrusted_report_values_are_escaped_and_map_url_requires_valid_coords(self):
         payload = '<script>alert("synthetic")</script>'
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -21,7 +21,7 @@ class ForensicReporterTests(unittest.TestCase):
                     "gps": {
                         "latitude": "1.25",
                         "longitude": "2.5",
-                        "map_link": "javascript:alert(1)",
+                        "map_link": "https://untrusted.example/phish",
                     },
                 },
                 "ela": {
@@ -45,9 +45,29 @@ class ForensicReporterTests(unittest.TestCase):
 
         self.assertIn(html.escape(payload, quote=True), report_html)
         self.assertNotIn(payload, report_html)
-        self.assertNotIn("javascript:alert(1)", report_html)
+        self.assertNotIn("file://", report_html)
+        self.assertNotIn("https://untrusted.example/phish", report_html)
         self.assertIn("https://www.google.com/maps/search/?api=1&amp;query=1.25,2.5", report_html)
-        self.assertIn("%3Cscript%3E", report_html)
+
+    def test_invalid_or_out_of_range_gps_coords_fall_back_to_hash_link(self):
+        for lat, lon in [("999", "0"), ("0", "181"), ("nan", "1"), ("bad", "2")]:
+            with self.subTest(lat=lat, lon=lon), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                output = root / "report.html"
+                data = {
+                    "exif": {
+                        "exif": {"Make": "Test"},
+                        "gps": {
+                            "latitude": lat,
+                            "longitude": lon,
+                            "map_link": "javascript:alert(1)",
+                        },
+                    }
+                }
+                report_path = ForensicReporter(str(root / "sample.jpg")).generate(data, str(output))
+                report_html = Path(report_path).read_text(encoding="utf-8")
+                self.assertIn('href="#"', report_html)
+                self.assertNotIn("javascript:alert(1)", report_html)
 
 
 if __name__ == "__main__":
